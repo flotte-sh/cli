@@ -25,7 +25,11 @@ func safeUpstreamAgentSocket(upstreamAgentSocket string) bool {
 	if err == nil && (resolved == endpointPrefix || strings.HasPrefix(resolved, endpointPrefix+string(filepath.Separator))) {
 		return false
 	}
-	return !strings.HasPrefix(filepath.Base(filepath.Dir(resolved)), "flotte-agent-")
+	socketDirectory := filepath.Dir(resolved)
+	if filepath.Base(socketDirectory) == homeAgentDirectoryName && filepath.Base(filepath.Dir(socketDirectory)) == ".flotte" {
+		return false
+	}
+	return !strings.HasPrefix(filepath.Base(socketDirectory), sharedAgentDirectoryName)
 }
 
 func dialUpstreamAgentSocket(ctx context.Context, socketPath string) (net.Conn, error) {

@@ -21,7 +21,18 @@ func TestRejectFlotteUpstreamAliases(t *testing.T) {
 	if err := os.Symlink(path, alias); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{path, alias, "relative", ""} {
+	candidates := []string{path, alias, "relative", ""}
+	for _, directory := range []string{filepath.Join(t.TempDir(), "flotte-agent"), filepath.Join(t.TempDir(), ".flotte", "agent")} {
+		if err := os.MkdirAll(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		socket := filepath.Join(directory, "socket")
+		if err := os.WriteFile(socket, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		candidates = append(candidates, socket)
+	}
+	for _, path := range candidates {
 		if safeUpstreamAgentSocket(path) {
 			t.Fatalf("accepted loop/invalid path %q", path)
 		}

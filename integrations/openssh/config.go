@@ -190,6 +190,40 @@ func replaceSSHConfigBlocks(content, entry string) string {
 	})
 }
 
+var identityAgentLinePattern = regexp.MustCompile(`(?m)^\tIdentityAgent [^\r\n]*`)
+
+// refreshInstalledIdentityAgent points an installed Flotte block at the current
+// agent socket, so a block written by an older CLI keeps working after an upgrade.
+func refreshInstalledIdentityAgent() (bool, error) {
+	path, err := getSSHConfigPath()
+	if err != nil {
+		return false, err
+	}
+	data, err := os.ReadFile(path) // #nosec G304 -- getSSHConfigPath returns the user's fixed SSH config path.
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	options, err := nativeSSHOptions()
+	if err != nil {
+		return false, err
+	}
+	content := string(data)
+	identityAgentLine := "\tIdentityAgent " + options.identityAgentOption
+	updated := nativeSSHConfigPattern.ReplaceAllStringFunc(content, func(block string) string {
+		return identityAgentLinePattern.ReplaceAllLiteralString(block, identityAgentLine)
+	})
+	if updated == content {
+		return false, nil
+	}
+	if err := os.WriteFile(path, []byte(updated), 0o600); err != nil { // #nosec G703 -- path is derived from the current user's home directory.
+		return true, err
+	}
+	return true, nil
+}
+
 func UninstallConfig() error {
 	const operation = "ssh-config.uninstall"
 

@@ -86,6 +86,9 @@ func TestInstallConfigLeavesMatchingBlockUntouched(t *testing.T) {
 	t.Cleanup(func() { argv, goos = originalArgs, originalGOOS })
 	goos = "linux"
 	argv = []string{"/usr/local/bin/flotte"}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	entry, err := generateSSHConfig()
 	if err != nil {
 		t.Fatal(err)
@@ -96,9 +99,6 @@ func TestInstallConfigLeavesMatchingBlockUntouched(t *testing.T) {
 		"no blank line": strings.TrimSuffix(entry, "\n"),
 	} {
 		t.Run(name, func(t *testing.T) {
-			home := t.TempDir()
-			t.Setenv("HOME", home)
-			t.Setenv("USERPROFILE", home)
 			path, err := getSSHConfigPath()
 			if err != nil {
 				t.Fatal(err)

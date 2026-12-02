@@ -26,6 +26,10 @@ func agentEndpointPath(prefix, connectionHash string) string {
 	return prefix + "-" + connectionHash
 }
 
+func checkAgentEndpoint(string, string) error {
+	return nil
+}
+
 func agentEndpointAvailable(prefix, connectionHash string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()

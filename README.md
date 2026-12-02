@@ -81,6 +81,14 @@ authentication flow, credential lifetime, and troubleshooting.
 - Certificates expire; established SSH sessions continue after expiry.
 - Use `flotte ssh --legacy user@host` for the older file-based certificate flow.
 
+### Agent socket location
+
+On Linux and macOS the certificate agent listens on a Unix socket in `~/.flotte/agent/`, a directory only you can write to. `flotte ssh-config install` writes that path into the `IdentityAgent` line of `~/.ssh/config`. On Windows the agent uses a named pipe restricted to your account.
+
+- Flotte creates the directory with mode `0700`. Before it listens on or connects to a socket, it checks that the directory is a real directory (not a symlink) owned by you with mode `0700`, and that the socket is owned by you. Otherwise it refuses with an error and never changes the directory's owner or mode; remove the directory and connect again.
+- Unix socket paths are limited to about 104 bytes. If the path under your home directory is too long, Flotte uses `$XDG_RUNTIME_DIR/flotte-agent/` when that directory is absolute, owned by you and has mode `0700`. Only if neither fits does it fall back to `flotte-agent-<uid>/` in the temporary directory. That last location is in a shared directory: Flotte applies the same checks there, but OpenSSH itself does not, so prefer a shorter home path on multi-user machines.
+- Upgrading from a release that kept the socket in the temporary directory: `flotte ssh user@host` works immediately. For plain `ssh`, the first connection after the upgrade rewrites the `IdentityAgent` line of the Flotte block in `~/.ssh/config`, prints a notice and may fail to authenticate; connect again. If Flotte cannot write the file, run `flotte ssh-config install`.
+
 ## Signing In
 
 `flotte setup` and `flotte login` open your browser. After you sign in, Flotte shows a confirmation page that names the account. When you choose Continue, the CLI collects the session from the server, using a secret that never left your computer.

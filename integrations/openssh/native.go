@@ -104,6 +104,7 @@ func Hostkeys(ctx context.Context, output, diagnostics io.Writer, knownHostsArgs
 	if !connectionHashPattern.MatchString(connectionHash) || strings.ContainsAny(hostname, " \t\r\n,*?!|") {
 		return fmt.Errorf("invalid OpenSSH target")
 	}
+	reportStaleIdentityAgent(diagnostics)
 	keyBytes, err := base64.StdEncoding.DecodeString(presentedKeyBase64)
 	if err != nil {
 		return fmt.Errorf("invalid presented host key encoding: %w", err)
@@ -163,6 +164,20 @@ func Hostkeys(ctx context.Context, output, diagnostics io.Writer, knownHostsArgs
 
 	_, err = io.WriteString(output, hostkeys.String())
 	return err
+}
+
+func reportStaleIdentityAgent(diagnostics io.Writer) {
+	if goos == "windows" {
+		return
+	}
+	stale, err := refreshInstalledIdentityAgent()
+	if err != nil && stale {
+		fmt.Fprintln(diagnostics, "Flotte moved its SSH agent socket to a private directory, but could not update ~/.ssh/config. Run 'flotte ssh-config install', then connect again.")
+		return
+	}
+	if stale {
+		fmt.Fprintln(diagnostics, "Flotte moved its SSH agent socket to a private directory and updated ~/.ssh/config. If this connection fails to authenticate, connect again.")
+	}
 }
 
 func isUnmanagedHostAPIError(err error) bool {

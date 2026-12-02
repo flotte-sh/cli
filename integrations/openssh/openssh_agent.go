@@ -35,6 +35,9 @@ func StartAgent(executablePath, connectionHash string, credential Credential) er
 	if err != nil {
 		return err
 	}
+	if err := checkAgentEndpoint(endpointPrefix, connectionHash); err != nil {
+		return err
+	}
 	if agentEndpointAvailable(endpointPrefix, connectionHash) {
 		return nil
 	}
