@@ -1,7 +1,6 @@
 package winscp
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -16,7 +15,6 @@ import (
 	"github.com/flotte-sh/cli/integrations/internal/certagent"
 	"github.com/flotte-sh/cli/integrations/internal/pageant"
 	"github.com/flotte-sh/cli/internal/sshhelper"
-	"golang.org/x/crypto/ssh"
 )
 
 func Run(ctx context.Context, options Options) error {
@@ -50,14 +48,6 @@ func Run(ctx context.Context, options Options) error {
 	if err != nil {
 		return fmt.Errorf("get server host key: %w", err)
 	}
-	hostPublicKey, _, _, rest, err := ssh.ParseAuthorizedKey([]byte(hostKeyLine))
-	if err != nil || len(bytes.TrimSpace(rest)) != 0 {
-		return fmt.Errorf("invalid presented host key")
-	}
-	arguments, err := launchArguments(sessionURL, hostPublicKey)
-	if err != nil {
-		return err
-	}
 	_, sessionPrivateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return fmt.Errorf("generate WinSCP session key: %w", err)
@@ -72,6 +62,14 @@ func Run(ctx context.Context, options Options) error {
 		Errors:    options.Errors,
 	}, hostKeyLine, sessionPrivateKey)
 	defer certificateAgent.Close()
+	approvedHostKeys, err := certificateAgent.HostKeys()
+	if err != nil {
+		return fmt.Errorf("verify server host key with Flotte: %w", err)
+	}
+	arguments, err := launchArguments(sessionURL, hostKeyLine, approvedHostKeys)
+	if err != nil {
+		return err
+	}
 
 	agentDone := make(chan error, 1)
 	go func() {
@@ -126,19 +124,4 @@ func findWinSCP(explicitPath string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("WinSCP.exe not found; install WinSCP or specify --winscp <path-to-WinSCP.exe>")
-}
-
-func launchArguments(sessionURL string, hostPublicKey ssh.PublicKey) ([]string, error) {
-	fingerprint, err := certagent.WinSCPHostKeyFingerprint(hostPublicKey)
-	if err != nil {
-		return nil, err
-	}
-	return []string{
-		sessionURL,
-		"/newinstance",
-		"/ini=nul",
-		"/hostkey=" + fingerprint,
-		"/rawsettings", "TryAgent=on", "AgentFwd=off", "AuthGSSAPI=off", "AuthKI=off",
-		"/rawconfig", `Interface\AuthAgent=0`,
-	}, nil
 }

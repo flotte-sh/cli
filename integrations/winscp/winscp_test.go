@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -235,6 +236,106 @@ func TestWinSCPSessionURLRejectsMalformedTargets(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got, err := winSCPSessionURL(tc.user, tc.address); err == nil {
 				t.Fatalf("accepted malformed target: %q", got)
+			}
+		})
+	}
+}
+
+func TestLaunchArgumentsPinOnlyApprovedHostKeys(t *testing.T) {
+	presented := winSCPTestSigner(t, 11).PublicKey()
+	alternate := winSCPTestSigner(t, 12).PublicKey()
+	unapproved := winSCPTestSigner(t, 13).PublicKey()
+	sessionURL := "sftp://alice@host.example:22/"
+	arguments, err := launchArguments(sessionURL, winSCPTestAuthorizedKey(presented), []ssh.PublicKey{presented, alternate, presented})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(arguments) == 0 || arguments[0] != sessionURL {
+		t.Fatalf("session URL is not the first argument: %q", arguments)
+	}
+	var pinned []string
+	for _, argument := range arguments {
+		if value, found := strings.CutPrefix(argument, "/hostkey="); found {
+			pinned = append(pinned, strings.Split(value, ";")...)
+		} else if strings.Contains(strings.ToLower(argument), "hostkey") || strings.Contains(strings.ToLower(argument), "fingerprint") {
+			t.Fatalf("unexpected host key argument %q", argument)
+		}
+	}
+	want := map[string]bool{winSCPTestFingerprint(presented, 255): true, winSCPTestFingerprint(alternate, 255): true}
+	if len(pinned) != len(want) {
+		t.Fatalf("pinned fingerprints = %q, want exactly %d approved fingerprints", pinned, len(want))
+	}
+	for _, fingerprint := range pinned {
+		if !want[fingerprint] {
+			t.Fatalf("pinned fingerprint %q is not approved", fingerprint)
+		}
+		delete(want, fingerprint)
+	}
+	if strings.Contains(strings.Join(arguments, "\n"), winSCPTestFingerprint(unapproved, 255)) {
+		t.Fatal("arguments contain an unapproved fingerprint")
+	}
+}
+
+func TestLaunchArgumentsRejectUnapprovedScannedHostKey(t *testing.T) {
+	scanned := winSCPTestSigner(t, 21).PublicKey()
+	approved := winSCPTestSigner(t, 22).PublicKey()
+	alternate := winSCPTestSigner(t, 23).PublicKey()
+	scannedLine := winSCPTestAuthorizedKey(scanned)
+	cases := []struct {
+		name      string
+		presented string
+		approved  []ssh.PublicKey
+	}{
+		{"no approved keys", scannedLine, nil},
+		{"empty approved keys", scannedLine, []ssh.PublicKey{}},
+		{"scanned key not approved", scannedLine, []ssh.PublicKey{approved}},
+		{"scanned key not among several approved", scannedLine, []ssh.PublicKey{approved, alternate}},
+		{"nil approved key", scannedLine, []ssh.PublicKey{scanned, nil}},
+		{"empty scanned key", "", []ssh.PublicKey{approved}},
+		{"malformed scanned key", "not an SSH key", []ssh.PublicKey{approved}},
+		{"two scanned keys", scannedLine + winSCPTestAuthorizedKey(approved), []ssh.PublicKey{scanned, approved}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			arguments, err := launchArguments("sftp://alice@host.example:22/", tc.presented, tc.approved)
+			if err == nil || arguments != nil {
+				t.Fatalf("produced launch arguments without an approved scanned host key: %q", arguments)
+			}
+			fingerprints, err := approvedHostKeyFingerprints(tc.presented, tc.approved)
+			if err == nil || fingerprints != "" {
+				t.Fatalf("returned fingerprints for pinning without approval: %q", fingerprints)
+			}
+		})
+	}
+}
+
+func TestApprovedHostKeyFingerprintsExcludeUnapprovedKeys(t *testing.T) {
+	presented := winSCPTestSigner(t, 31).PublicKey()
+	alternate := winSCPTestSigner(t, 32).PublicKey()
+	unapproved := winSCPTestSigner(t, 33).PublicKey()
+	fingerprints, err := approvedHostKeyFingerprints(winSCPTestAuthorizedKey(presented), []ssh.PublicKey{alternate, presented})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := strings.Split(fingerprints, ";")
+	if len(parts) != 2 || !slices.Contains(parts, winSCPTestFingerprint(presented, 255)) || !slices.Contains(parts, winSCPTestFingerprint(alternate, 255)) {
+		t.Fatalf("fingerprints = %q, want exactly the two approved keys", fingerprints)
+	}
+	if slices.Contains(parts, winSCPTestFingerprint(unapproved, 255)) {
+		t.Fatalf("fingerprints include an unapproved key: %q", fingerprints)
+	}
+}
+
+func TestWinSCPSessionURLRejectsSessionParameterInjection(t *testing.T) {
+	for _, user := range []string{
+		"alice;fingerprint=ssh-ed25519-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+		"alice;x-proxymethod=5",
+		";",
+		"alice;",
+	} {
+		t.Run(user, func(t *testing.T) {
+			if got, err := winSCPSessionURL(user, "host.example:22"); err == nil {
+				t.Fatalf("accepted a username that adds WinSCP session parameters: %q", got)
 			}
 		})
 	}
