@@ -40,6 +40,10 @@ var consentToken = GetTokenFromConsentFlow
 func InitAuth(cfg *config.ClientConfig, ctx context.Context, allowInteractive bool) (string, error) {
 	const operation = "initAuth"
 
+	if _, err := config.NormalizeFlotteURL(cfg.FlotteUrl); err != nil {
+		return "", clierrors.Wrap(operation, err, "the saved server URL cannot be used - run 'flotte setup <server-url>' again")
+	}
+
 	if token, err := LoadToken(cfg.FlotteUrl); err == nil {
 		userInfo, err := client.FetchUserInfo(ctx, cfg, token)
 		if err != nil {

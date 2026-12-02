@@ -52,6 +52,30 @@ flotte ssh user@host
 The first setup saves the server URL. Run `flotte setup` again later to reuse it,
 for example when enabling shell integration.
 
+### Server URL and plain HTTP
+
+The CLI sends its session token to the server and receives SSH certificates
+from it, so the server URL must use `https://`. A URL without a scheme is
+treated as `https://`.
+
+Plain `http://` is accepted only for the computer the CLI runs on: `localhost`,
+names ending in `.localhost`, `127.0.0.0/8`, and `[::1]`. For any other host the
+CLI refuses the URL before it sends anything. This also applies to an `http://`
+URL saved by an older CLI version: run `flotte setup https://...` to replace it.
+
+For an isolated lab or test setup without TLS, set `FLOTTE_ALLOW_INSECURE_HTTP=1`
+in the environment of every `flotte` invocation, including the ones OpenSSH
+starts after `flotte ssh-config install`:
+
+```sh
+FLOTTE_ALLOW_INSECURE_HTTP=1 flotte setup http://flotte.lab.internal:3000
+```
+
+Only the exact value `1` enables it, there is no configuration-file setting, and
+the CLI prints a warning on stderr each time it runs with it. Anyone on the
+network path can then read or change the session token and the certificates, so
+never use it for a server that grants access to real hosts.
+
 To use Flotte with ordinary `ssh`, `scp`, and `sftp`:
 
 ```sh

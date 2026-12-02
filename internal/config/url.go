@@ -1,11 +1,42 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
+	"os"
 	"path"
 	"strings"
+	"sync"
 )
+
+const AllowInsecureHTTPEnv = "FLOTTE_ALLOW_INSECURE_HTTP"
+
+var ErrInsecureHTTP = errors.New("plain http:// is only accepted for this computer (localhost, 127.0.0.0/8, [::1]) because the session token and SSH certificates would cross the network unencrypted - use https://, or set " + AllowInsecureHTTPEnv + "=1 for an isolated lab or test setup")
+
+var insecureHTTPWarning sync.Once
+
+func isLoopbackHost(hostname string) bool {
+	if address, err := netip.ParseAddr(hostname); err == nil {
+		return address.Zone() == "" && !address.Is4In6() && address.IsLoopback()
+	}
+	name := strings.ToLower(hostname)
+	return name == "localhost" || strings.HasSuffix(name, ".localhost")
+}
+
+func requireEncryptedTransport(server *url.URL) error {
+	if server.Scheme != "http" || isLoopbackHost(server.Hostname()) {
+		return nil
+	}
+	if os.Getenv(AllowInsecureHTTPEnv) != "1" {
+		return fmt.Errorf("%s: %w", server.Host, ErrInsecureHTTP)
+	}
+	insecureHTTPWarning.Do(func() {
+		fmt.Fprintf(os.Stderr, "! WARNING: %s=1 is set and %s is reached without encryption. Anyone on the network path can read or change the session token and SSH certificates.\n", AllowInsecureHTTPEnv, server.Host)
+	})
+	return nil
+}
 
 func NormalizeFlotteURL(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
@@ -38,6 +69,9 @@ func NormalizeFlotteURL(raw string) (string, error) {
 	}
 	if parsed.Fragment != "" {
 		return "", fmt.Errorf("fragment is not allowed")
+	}
+	if err := requireEncryptedTransport(parsed); err != nil {
+		return "", err
 	}
 
 	parsed.Path = strings.TrimRight(parsed.Path, "/")

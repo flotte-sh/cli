@@ -2,7 +2,9 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -261,6 +263,54 @@ func TestInitAuthNeverSendsACachedSessionToAnotherServer(t *testing.T) {
 			session, err := LoadSession()
 			if err != nil || session.Token != "fresh-token" || session.Server != server.URL {
 				t.Fatalf("cached session = %+v, %v", session, err)
+			}
+		})
+	}
+}
+
+func TestInitAuthRefusesAStoredPlainHTTPServerBeforeAnyRequest(t *testing.T) {
+	for _, allowInteractive := range []bool{false, true} {
+		t.Run(fmt.Sprintf("interactive=%t", allowInteractive), func(t *testing.T) {
+			prepareTokenCache(t)
+			stubConsentToken(t, "new-token")
+			var received atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				received.Add(1)
+				if r.URL.Path == "/.well-known/cli-config" {
+					fmt.Fprint(w, `{"authMethods":["consent"]}`)
+					return
+				}
+				fmt.Fprint(w, `{"authenticated":true}`)
+			}))
+			defer server.Close()
+			original := http.DefaultTransport
+			transport := &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+			}}
+			http.DefaultTransport = transport
+			defer func() {
+				transport.CloseIdleConnections()
+				http.DefaultTransport = original
+			}()
+			const storedURL = "http://flotte.example.com:3000"
+			t.Setenv(config.AllowInsecureHTTPEnv, "1")
+			cacheToken(t, storedURL, "cached-token")
+			if token, err := InitAuth(testAuthConfig(storedURL), t.Context(), allowInteractive); err != nil || token != "cached-token" || received.Load() != 1 {
+				t.Fatalf("InitAuth with the opt-in = %q, %v after %d requests", token, err, received.Load())
+			}
+			received.Store(0)
+
+			t.Setenv(config.AllowInsecureHTTPEnv, "")
+			token, err := InitAuth(testAuthConfig(storedURL), t.Context(), allowInteractive)
+
+			if !errors.Is(err, config.ErrInsecureHTTP) || token != "" {
+				t.Fatalf("InitAuth = %q, %v; want the stored server refused", token, err)
+			}
+			if !strings.Contains(err.Error(), config.AllowInsecureHTTPEnv) {
+				t.Fatalf("the refusal does not name the opt-in: %v", err)
+			}
+			if received.Load() != 0 {
+				t.Fatalf("%d requests were sent over plain http", received.Load())
 			}
 		})
 	}

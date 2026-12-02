@@ -2,6 +2,10 @@ package config
 
 import (
 	"errors"
+	"io"
+	"os"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -108,12 +112,12 @@ func TestReportedServerURL(t *testing.T) {
 	}{
 		{name: "same address", entered: "https://flotte.example.com", reported: "https://flotte.example.com/", want: "https://flotte.example.com"},
 		{name: "base path on the same host", entered: "https://example.com/flotte/login", reported: "https://example.com/flotte", want: "https://example.com/flotte"},
-		{name: "upgrade to https on the same host", entered: "http://flotte.example.com", reported: "https://flotte.example.com", want: "https://flotte.example.com"},
+		{name: "upgrade to https on the same host", entered: "http://localhost:3001", reported: "https://localhost:3001", want: "https://localhost:3001"},
 		{name: "host in another case", entered: "https://Flotte.Example.com", reported: "https://flotte.example.com", want: "https://flotte.example.com"},
 		{name: "another host", entered: "https://flotte.example.com", reported: "https://attacker.example"},
 		{name: "host that only starts the same", entered: "https://flotte.example.com", reported: "https://flotte.example.com.attacker.example"},
 		{name: "another port", entered: "https://flotte.example.com", reported: "https://flotte.example.com:8443"},
-		{name: "downgrade to http", entered: "https://flotte.example.com", reported: "http://flotte.example.com"},
+		{name: "downgrade to http", entered: "https://localhost:3001", reported: "http://localhost:3001"},
 		{name: "host hidden in the scheme", entered: "http://localhost:3001", reported: "https://attacker.example/a://localhost:3001"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -132,5 +136,185 @@ func TestReportedServerURL(t *testing.T) {
 	}
 	if _, err := ReportedServerURL("https://flotte.example.com", "ftp://flotte.example.com"); err == nil {
 		t.Fatal("an address with an unsupported scheme was accepted")
+	}
+}
+
+func captureStderr(t *testing.T, run func()) string {
+	t.Helper()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := os.Stderr
+	os.Stderr = writer
+	defer func() { os.Stderr = original }()
+	run()
+	os.Stderr = original
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	captured, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(captured)
+}
+
+func TestPlainHTTPIsAcceptedOnlyForLoopbackHosts(t *testing.T) {
+	t.Setenv(AllowInsecureHTTPEnv, "")
+	for _, loopback := range []string{
+		"http://localhost",
+		"http://localhost:3000",
+		"http://LOCALHOST:3000/base",
+		"HTTP://localhost",
+		"http://flotte.localhost:8080",
+		"http://127.0.0.1",
+		"http://127.0.0.1:3000",
+		"http://127.255.255.254:1",
+		"http://[::1]",
+		"http://[::1]:3000",
+		"http://[0:0:0:0:0:0:0:1]:3000",
+	} {
+		if _, err := NormalizeFlotteURL(loopback); err != nil {
+			t.Errorf("NormalizeFlotteURL(%q) refused a loopback address: %v", loopback, err)
+		}
+	}
+	for _, remote := range []string{
+		"http://flotte.example.com",
+		"HTTP://flotte.example.com",
+		"http://backend:3000",
+		"http://localhost.evil.com",
+		"http://localhost.evil.com:3000",
+		"http://127.0.0.1.evil.com",
+		"http://evil.com/localhost",
+		"http://evil.com/127.0.0.1",
+		"http://evil.com:80",
+		"http://notlocalhost",
+		"http://localhostx",
+		"http://localhost.",
+		"http://127.1",
+		"http://0x7f.0.0.1",
+		"http://0177.0.0.1",
+		"http://2130706433",
+		"http://128.0.0.1",
+		"http://126.255.255.255",
+		"http://0.0.0.0",
+		"http://10.0.0.1",
+		"http://192.168.1.1:3000",
+		"http://169.254.169.254",
+		"http://8.8.8.8",
+		"http://[::]",
+		"http://[::2]",
+		"http://[fe80::1]",
+		"http://[2001:db8::1]:3000",
+		"http://[::ffff:8.8.8.8]",
+		"http://[::ffff:127.0.0.1]",
+		"http://[::ffff:7f00:1]",
+	} {
+		got, err := NormalizeFlotteURL(remote)
+		if !errors.Is(err, ErrInsecureHTTP) {
+			t.Errorf("NormalizeFlotteURL(%q) = %q, %v; want it refused as plain http to another host", remote, got, err)
+		}
+		if endpoint, err := JoinEndpoint(remote, "/auth/me"); !errors.Is(err, ErrInsecureHTTP) {
+			t.Errorf("JoinEndpoint(%q) = %q, %v; want it refused as plain http to another host", remote, endpoint, err)
+		}
+	}
+	for _, malformed := range []string{
+		"http://localhost@evil.com",
+		"http://localhost:3000@evil.com",
+		"http://127.0.0.1@evil.com",
+		"http://user:password@localhost",
+		"http://[::1%25eth0]",
+		"http://localhost:evil.com",
+		"http://localhost\\@evil.com",
+		"http://evil.com#@localhost",
+		"http://evil.com?@localhost",
+		"http://localhost%2eevil.com",
+		"http://localhost%00.evil.com",
+		"http://[::1].evil.com",
+	} {
+		if got, err := NormalizeFlotteURL(malformed); err == nil {
+			t.Errorf("NormalizeFlotteURL(%q) = %q, want an error", malformed, got)
+		}
+	}
+	for _, encrypted := range []string{"https://flotte.example.com", "flotte.example.com", "https://10.0.0.1:8443", "https://[2001:db8::1]"} {
+		if _, err := NormalizeFlotteURL(encrypted); err != nil {
+			t.Errorf("NormalizeFlotteURL(%q) refused an https address: %v", encrypted, err)
+		}
+	}
+}
+
+func TestIsLoopbackHost(t *testing.T) {
+	for hostname, want := range map[string]bool{
+		"localhost":             true,
+		"LocalHost":             true,
+		"a.b.localhost":         true,
+		"127.0.0.1":             true,
+		"127.1.2.3":             true,
+		"::1":                   true,
+		"":                      false,
+		"localhost.evil.com":    false,
+		"127.0.0.1.evil.com":    false,
+		"evil-localhost":        false,
+		"localhost.":            false,
+		"::1%lo":                false,
+		"::ffff:127.0.0.1":      false,
+		"::ffff:8.8.8.8":        false,
+		"0.0.0.0":               false,
+		"::":                    false,
+		"127.0.0.1:80":          false,
+		"[::1]":                 false,
+		"localhost:80":          false,
+		"localhost evil.com":    false,
+		"evil.com\x00localhost": false,
+	} {
+		if got := isLoopbackHost(hostname); got != want {
+			t.Errorf("isLoopbackHost(%q) = %t, want %t", hostname, got, want)
+		}
+	}
+}
+
+func TestPlainHTTPOptInIsExplicitAndWarns(t *testing.T) {
+	for _, value := range []string{"", "0", "true", "yes", "01", " 1"} {
+		t.Setenv(AllowInsecureHTTPEnv, value)
+		output := captureStderr(t, func() {
+			if got, err := NormalizeFlotteURL("http://flotte.example.com"); !errors.Is(err, ErrInsecureHTTP) {
+				t.Errorf("%s=%q: NormalizeFlotteURL = %q, %v; want it refused", AllowInsecureHTTPEnv, value, got, err)
+			}
+		})
+		if output != "" {
+			t.Errorf("%s=%q: unexpected warning %q", AllowInsecureHTTPEnv, value, output)
+		}
+	}
+	if !strings.Contains(ErrInsecureHTTP.Error(), AllowInsecureHTTPEnv+"=1") || !strings.Contains(ErrInsecureHTTP.Error(), "https://") {
+		t.Fatalf("the refusal does not name the way out: %v", ErrInsecureHTTP)
+	}
+
+	t.Setenv(AllowInsecureHTTPEnv, "1")
+	insecureHTTPWarning = sync.Once{}
+	output := captureStderr(t, func() {
+		for range 3 {
+			if got, err := JoinEndpoint("http://flotte.example.com:3000", "/auth/me"); err != nil || got != "http://flotte.example.com:3000/auth/me" {
+				t.Errorf("JoinEndpoint = %q, %v", got, err)
+			}
+		}
+		if _, err := NormalizeFlotteURL("http://user@flotte.example.com"); err == nil {
+			t.Error("the opt-in accepted a URL with user info")
+		}
+	})
+	if strings.Count(output, "WARNING") != 1 || !strings.Contains(output, AllowInsecureHTTPEnv) || !strings.Contains(output, "flotte.example.com:3000") {
+		t.Fatalf("warning = %q, want exactly one naming the variable and the host", output)
+	}
+
+	insecureHTTPWarning = sync.Once{}
+	output = captureStderr(t, func() {
+		for _, quiet := range []string{"http://localhost:3000", "https://flotte.example.com"} {
+			if _, err := NormalizeFlotteURL(quiet); err != nil {
+				t.Errorf("NormalizeFlotteURL(%q): %v", quiet, err)
+			}
+		}
+	})
+	if output != "" {
+		t.Fatalf("unexpected warning for an address that needs no opt-in: %q", output)
 	}
 }

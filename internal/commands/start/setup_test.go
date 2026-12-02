@@ -4,9 +4,13 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -268,5 +272,124 @@ func TestSetupKeepsTheSessionOfTheSameServer(t *testing.T) {
 	saved, err := config.LoadOrCreate()
 	if err != nil || saved.FlotteUrl != server.URL {
 		t.Fatalf("saved configuration = %+v, %v", saved, err)
+	}
+}
+
+func routeEveryHostTo(t *testing.T, server *httptest.Server) {
+	t.Helper()
+	original := http.DefaultTransport
+	transport := &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+	}}
+	http.DefaultTransport = transport
+	t.Cleanup(func() {
+		transport.CloseIdleConnections()
+		http.DefaultTransport = original
+	})
+}
+
+func captureStderr(t *testing.T, run func()) string {
+	t.Helper()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := os.Stderr
+	os.Stderr = writer
+	defer func() { os.Stderr = original }()
+	run()
+	os.Stderr = original
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	captured, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(captured)
+}
+
+func TestSetupAcceptsPlainHTTPOnlyForLoopbackUnlessOptedIn(t *testing.T) {
+	keyring.MockInit()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("SHELL", "/bin/bash")
+	var received, withSession atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		received.Add(1)
+		if r.Header.Get("X-flotte-token") != "" {
+			withSession.Add(1)
+		}
+		if r.URL.Path == "/.well-known/cli-config" {
+			fmt.Fprint(w, `{"authMethods":["consent"]}`)
+			return
+		}
+		fmt.Fprintf(w, `{"authenticated":%t,"email":"user@example.com"}`, r.Header.Get("X-flotte-token") == "cached-token")
+	}))
+	defer server.Close()
+	routeEveryHostTo(t, server)
+	const remoteURL = "http://flotte.example.com:3000"
+
+	t.Setenv(config.AllowInsecureHTTPEnv, "")
+	for _, refused := range []string{remoteURL, "http://localhost.evil.com", "http://127.0.0.1.evil.com", "http://[::ffff:8.8.8.8]", "http://localhost@evil.com"} {
+		_, err := runSetup(t, refused)
+		if err == nil || !strings.Contains(err.Error(), "invalid server URL") {
+			t.Fatalf("setup %s error = %v, want the address refused", refused, err)
+		}
+		if refused == remoteURL && (!errors.Is(err, config.ErrInsecureHTTP) || !strings.Contains(err.Error(), config.AllowInsecureHTTPEnv+"=1")) {
+			t.Fatalf("setup %s error = %v, want it to explain the opt-in", refused, err)
+		}
+	}
+	if received.Load() != 0 {
+		t.Fatalf("%d requests were sent for refused addresses", received.Load())
+	}
+	if saved, err := config.LoadOrCreate(); err == nil {
+		t.Fatalf("a refused address was saved: %+v", saved)
+	}
+
+	loopbackURL := strings.Replace(server.URL, "127.0.0.1", "localhost", 1)
+	if err := auth.SaveToken(loopbackURL, "cached-token"); err != nil {
+		t.Fatal(err)
+	}
+	warning := captureStderr(t, func() {
+		if output, err := runSetup(t, loopbackURL); err != nil || !strings.Contains(output, "Setup complete") {
+			t.Fatalf("setup on loopback = %q, %v", output, err)
+		}
+	})
+	if warning != "" {
+		t.Fatalf("unexpected warning for loopback: %q", warning)
+	}
+
+	t.Setenv(config.AllowInsecureHTTPEnv, "1")
+	warning = captureStderr(t, func() {
+		if err := auth.SaveToken(remoteURL, "cached-token"); err != nil {
+			t.Fatal(err)
+		}
+		if output, err := runSetup(t, remoteURL); err != nil || !strings.Contains(output, "Setup complete") {
+			t.Fatalf("setup with the opt-in = %q, %v", output, err)
+		}
+	})
+	if strings.Count(warning, "WARNING") != 1 || !strings.Contains(warning, config.AllowInsecureHTTPEnv) || !strings.Contains(warning, "flotte.example.com:3000") {
+		t.Fatalf("warning = %q, want exactly one naming the variable and the host", warning)
+	}
+	if saved, err := config.LoadOrCreate(); err != nil || saved.FlotteUrl != remoteURL {
+		t.Fatalf("saved configuration = %+v, %v", saved, err)
+	}
+
+	t.Setenv(config.AllowInsecureHTTPEnv, "")
+	received.Store(0)
+	withSession.Store(0)
+	var output bytes.Buffer
+	cmd := NewSetupCmd(&Root{Command: &cobra.Command{Use: "flotte"}})
+	cmd.SetOut(&output)
+	cmd.SetErr(&output)
+	cmd.SetContext(t.Context())
+	cmd.SetArgs([]string{"--non-interactive"})
+	if err := cmd.Execute(); !errors.Is(err, config.ErrInsecureHTTP) {
+		t.Fatalf("setup with the stored address = %q, %v; want it refused", output.String(), err)
+	}
+	if received.Load() != 0 || withSession.Load() != 0 {
+		t.Fatalf("requests sent for the stored address = %d, carrying the session = %d", received.Load(), withSession.Load())
 	}
 }
