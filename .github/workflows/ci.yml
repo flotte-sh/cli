@@ -43,7 +43,7 @@ jobs:
               run: |
                   set -euo pipefail
 
-                  go install honnef.co/go/tools/cmd/staticcheck@ff63afafc529279f454e02f1d060210bd4263951
+                  go install honnef.co/go/tools/cmd/staticcheck@54455593555daf6bfcf3c480faaada7de3145357 # v0.8.2
                   just lint
 
             - name: Run tests
@@ -51,7 +51,7 @@ jobs:
 
             - name: Run govulncheck
               run: |
-                  go install golang.org/x/vuln/cmd/govulncheck@v1.6.0
+                  go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
                   govulncheck ./...
 
             - name: Build all platforms
