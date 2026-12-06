@@ -34,7 +34,7 @@ Packages are signed with the key `86E4 B3C7 1212 14F2 CD26  D2F4 54FD 2ECF B913 
 
 ### From source
 
-Requires Go 1.26.9 or newer patched release. Go 1.27 users need 1.27.2 or newer.
+Requires Go 1.27.4 or newer patched release.
 
 ```sh
 go install github.com/flotte-sh/cli/cmd/flotte@latest
