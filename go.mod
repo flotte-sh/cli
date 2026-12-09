@@ -3,15 +3,6 @@ module github.com/flotte-sh/cli
 go 1.27.4
 
 require (
-	github.com/Microsoft/go-winio v0.6.4
-	github.com/atotto/clipboard v0.1.4
-	github.com/charmbracelet/huh v1.0.0
-	github.com/muesli/cancelreader v0.2.2
-	github.com/spf13/cobra v1.10.2
-	github.com/zalando/go-keyring v0.2.8
-)
-
-require (
 	github.com/aymanbagabas/go-osc52/v2 v2.0.1 // indirect
 	github.com/catppuccin/go v0.3.0 // indirect
 	github.com/charmbracelet/bubbles v0.21.1-0.20250623103423-23b8fd6302d7 // indirect
@@ -42,6 +33,12 @@ require (
 )
 
 require (
+	github.com/Microsoft/go-winio v0.6.4
+	github.com/atotto/clipboard v0.1.4
+	github.com/charmbracelet/huh v1.0.1
+	github.com/muesli/cancelreader v0.2.2
+	github.com/spf13/cobra v1.10.2
+	github.com/zalando/go-keyring v0.2.8
 	golang.org/x/crypto v0.58.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/term v0.48.0
