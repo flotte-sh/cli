@@ -53,6 +53,29 @@ func winSCPTestCertificate(t *testing.T, key ssh.PublicKey, certType uint32, pri
 	return cert
 }
 
+func winSCPTestCertificateWithoutPrincipals(t *testing.T, key ssh.PublicKey, validAfter, validBefore time.Time) *ssh.Certificate {
+	t.Helper()
+	authority := winSCPTestSigner(t, 99)
+	cert := &ssh.Certificate{
+		Key:          key,
+		CertType:     ssh.UserCert,
+		ValidAfter:   uint64(validAfter.Unix()),
+		ValidBefore:  uint64(validBefore.Unix()),
+		SignatureKey: authority.PublicKey(),
+	}
+	marshaledWithEmptySignature := cert.Marshal()
+	signedData := marshaledWithEmptySignature[:len(marshaledWithEmptySignature)-4]
+	signature, err := authority.Sign(rand.Reader, signedData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert.Signature = signature
+	if err := authority.PublicKey().Verify(signedData, cert.Signature); err != nil {
+		t.Fatal(err)
+	}
+	return cert
+}
+
 func TestWinSCPHostFingerprintsApprovedKeys(t *testing.T) {
 	presented := winSCPTestSigner(t, 1).PublicKey()
 	rsaPrivate, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -160,7 +183,7 @@ func TestValidateWinSCPCertificate(t *testing.T) {
 	}{
 		{"wrong generated key", validText, other, "alice"},
 		{"wrong principal", validText, key, "mallory"},
-		{"no principals", winSCPTestAuthorizedKey(winSCPTestCertificate(t, key, ssh.UserCert, nil, now.Add(-time.Hour), now.Add(time.Hour))), key, "alice"},
+		{"no principals", winSCPTestAuthorizedKey(winSCPTestCertificateWithoutPrincipals(t, key, now.Add(-time.Hour), now.Add(time.Hour))), key, "alice"},
 		{"host certificate", winSCPTestAuthorizedKey(winSCPTestCertificate(t, key, ssh.HostCert, []string{"alice"}, now.Add(-time.Hour), now.Add(time.Hour))), key, "alice"},
 		{"expired certificate", winSCPTestAuthorizedKey(winSCPTestCertificate(t, key, ssh.UserCert, []string{"alice"}, now.Add(-time.Hour), now)), key, "alice"},
 		{"future certificate", winSCPTestAuthorizedKey(winSCPTestCertificate(t, key, ssh.UserCert, []string{"alice"}, now.Add(time.Minute), now.Add(time.Hour))), key, "alice"},
