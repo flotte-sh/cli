@@ -64,6 +64,7 @@ ssh user@host
 | Client | Platforms | Command |
 | --- | --- | --- |
 | OpenSSH (`ssh`, `scp`, `sftp`) | Linux, macOS, Windows | `flotte ssh-config install`, or `flotte ssh user@host` for a single connection |
+| Other tools with SSH agent support | Linux, macOS, Windows | [`flotte agent user@host <command>`](#ssh-agent) |
 | FileZilla (3.71.0 or newer) | Linux, macOS, Windows | `flotte filezilla user@host` |
 | PuTTY | Windows | `flotte putty user@host` |
 | WinSCP | Windows | `flotte winscp user@host` |
@@ -80,6 +81,18 @@ authentication flow, credential lifetime, and troubleshooting.
 - For jump hosts that need Flotte certificates, install the integration; `flotte ssh` options are not inherited by jump-host processes.
 - Certificates expire; established SSH sessions continue after expiry.
 - Use `flotte ssh --legacy user@host` for the older file-based certificate flow.
+
+## SSH Agent
+
+Some tools do not read your SSH config but can use an SSH agent. Start them with `flotte agent`:
+
+```sh
+flotte agent user@host <command>
+```
+
+The command gets its own agent through `SSH_AUTH_SOCK`, with access to that server as that user until it exits. Keys from your usual agent are not available to it, and the tool checks the host key itself.
+
+To use the agent from another terminal, leave out the command. Flotte prints what to run there. On Windows, the tool has to support named pipes.
 
 ## Signing In
 
