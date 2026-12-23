@@ -14,6 +14,34 @@ import (
 	"github.com/flotte-sh/cli/internal/config"
 )
 
+const testAPIKey = "flotte_0123456789abcdef0123456789abcdef_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE"
+
+func TestRequestCertificateSendsExactlyOneCredential(t *testing.T) {
+	for _, test := range []struct {
+		name, token, authorization, sessionToken string
+	}{
+		{name: "session", token: "session-token", sessionToken: "session-token"},
+		{name: "API key", token: testAPIKey, authorization: "Bearer " + testAPIKey},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				if got := request.Header.Get("Authorization"); got != test.authorization {
+					t.Errorf("Authorization = %q, want %q", got, test.authorization)
+				}
+				if got := request.Header.Get("X-flotte-token"); got != test.sessionToken {
+					t.Errorf("X-flotte-token = %q, want %q", got, test.sessionToken)
+				}
+				_, _ = writer.Write([]byte(`{"certificate":"issued"}`))
+			}))
+			defer server.Close()
+			response, err := RequestCertificate(t.Context(), &config.ClientConfig{FlotteUrl: server.URL}, test.token, "public-key", "host-key", "alice")
+			if err != nil || response.Certificate != "issued" {
+				t.Fatalf("RequestCertificate() = %+v, %v", response, err)
+			}
+		})
+	}
+}
+
 func TestRequestCertificateCancellation(t *testing.T) {
 	for _, flushResponse := range []bool{false, true} {
 		name := "waiting-for-headers"
@@ -100,10 +128,13 @@ func TestSessionRequestsNeverFollowARedirect(t *testing.T) {
 			if certificate, err := RequestCertificate(t.Context(), cfg, "token", "public-key", "host-key", "alice"); err == nil {
 				t.Fatalf("RequestCertificate followed the redirect: %+v", certificate)
 			}
+			if certificate, err := RequestCertificate(t.Context(), cfg, testAPIKey, "public-key", "host-key", "alice"); err == nil {
+				t.Fatalf("RequestCertificate followed the redirect with an API key: %+v", certificate)
+			}
 			if err := RevokeToken(cfg, "token"); err == nil {
 				t.Fatal("RevokeToken reported success for a redirect")
 			}
-			if received.Load() != 3 || elsewhere.Load() != 0 {
+			if received.Load() != 4 || elsewhere.Load() != 0 {
 				t.Fatalf("requests to the server = %d, requests sent elsewhere = %d", received.Load(), elsewhere.Load())
 			}
 		})
