@@ -3,11 +3,14 @@
 package openssh
 
 import (
+	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAgentEndpointPrefixUsesShortTemporaryDirectory(t *testing.T) {
@@ -106,5 +109,41 @@ func TestListenAgentCreatesAndCleansSocket(t *testing.T) {
 	closeListener()
 	if _, err := os.Lstat(socketPath); !os.IsNotExist(err) {
 		t.Fatalf("socket still exists after cleanup: %v", err)
+	}
+}
+
+func TestListenAgentRetiresReplacedAgent(t *testing.T) {
+	prefix, err := os.MkdirTemp(shortSocketDirectory, "agent-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(prefix) })
+	connectionHash := strings.Repeat("a", agentConnectionHashLength)
+	replaced, closeReplaced, err := listenAgent(prefix, connectionHash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeReplaced()
+	replacement, closeReplacement, err := listenAgent(prefix, connectionHash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeReplacement()
+
+	if err := replaced.(*net.UnixListener).SetDeadline(time.Now().Add(10 * replacedAgentCheckPeriod)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := replaced.Accept(); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("replaced agent accept error = %v, want closed listener", err)
+	}
+	closeReplaced()
+
+	connection, err := net.Dial("unix", agentEndpointPath(prefix, connectionHash))
+	if err != nil {
+		t.Fatalf("replacement is not reachable after the replaced agent closed: %v", err)
+	}
+	defer connection.Close()
+	if _, err := replacement.Accept(); err != nil {
+		t.Fatal(err)
 	}
 }

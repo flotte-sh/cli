@@ -99,6 +99,11 @@ func serveWindowsCertificateAgent(ctx context.Context, output io.Writer, endpoin
 				_ = connection.SetDeadline(time.Now().Add(lifetime))
 				serveProxy(connection, snapshot, remote, func() {
 					time.AfterFunc(agentShutdownGrace, func() {
+						mutex.Lock()
+						defer mutex.Unlock()
+						if current != snapshot {
+							return
+						}
 						closeProvision()
 						closeAgent()
 					})

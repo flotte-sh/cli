@@ -35,7 +35,10 @@ func StartAgent(executablePath, connectionHash string, credential Credential) er
 	if err != nil {
 		return err
 	}
-	if agentEndpointAvailable(endpointPrefix, connectionHash) {
+	runningAgentSuffices := func() bool {
+		return credential.Certificate == "" && agentEndpointAvailable(endpointPrefix, connectionHash)
+	}
+	if runningAgentSuffices() {
 		return nil
 	}
 	data, err := json.Marshal(credential)
@@ -57,7 +60,7 @@ func StartAgent(executablePath, connectionHash string, credential Credential) er
 	_ = ready.Close()
 	if readErr != nil || line != "ready\n" {
 		_ = process.Wait()
-		if agentEndpointAvailable(endpointPrefix, connectionHash) {
+		if runningAgentSuffices() {
 			return nil
 		}
 		return fmt.Errorf("certificate agent failed to start")

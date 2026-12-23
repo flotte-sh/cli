@@ -19,6 +19,7 @@ const (
 	unixSocketPathLimit       = 104
 	agentConnectionHashLength = 40
 	shortSocketDirectory      = "/tmp"
+	replacedAgentCheckPeriod  = time.Second
 )
 
 func agentEndpointPrefix() (string, error) {
@@ -116,5 +117,18 @@ func listenAgent(prefix, connectionHash string) (listener net.Listener, closeLis
 		closeListener()
 		return nil, nil, err
 	}
+	go closeWhenReplaced(listener, path, owned)
 	return listener, closeListener, nil
+}
+
+func closeWhenReplaced(listener net.Listener, path string, owned os.FileInfo) {
+	ticker := time.NewTicker(replacedAgentCheckPeriod)
+	defer ticker.Stop()
+	for range ticker.C {
+		current, err := os.Lstat(path)
+		if err != nil || !os.SameFile(owned, current) {
+			_ = listener.Close()
+			return
+		}
+	}
 }
