@@ -38,8 +38,9 @@ func parseSSHArguments(sshArgs []string) (sshMode, []string) {
 			continue
 		}
 
-		forwardedArgs = append(forwardedArgs, argument)
-		forwardedArgs, index = appendSSHOptionValue(sshArgs, index, forwardedArgs)
+		_, _, lastIndex := parseSSHOption(sshArgs, index)
+		forwardedArgs = append(forwardedArgs, sshArgs[index:lastIndex+1]...)
+		index = lastIndex
 	}
 
 	return mode, forwardedArgs
@@ -170,25 +171,25 @@ func isLegacySSHOption(sshArgs []string, index int) bool {
 	return argument == "-o" && index+1 < len(sshArgs) && sshArgs[index+1] == "legacy"
 }
 
-func appendSSHOptionValue(sshArgs []string, index int, forwardedArgs []string) ([]string, int) {
+func parseSSHOption(sshArgs []string, index int) (option byte, value string, lastIndex int) {
 	argument := sshArgs[index]
-	if len(argument) < 2 || argument[0] != '-' {
-		return forwardedArgs, index
-	}
 	for optionIndex := 1; optionIndex < len(argument); optionIndex++ {
-		if !sshOptionTakesSeparateValue(argument[optionIndex]) {
+		option = argument[optionIndex]
+		if !sshOptionTakesValue(option) {
 			continue
 		}
-		if optionIndex == len(argument)-1 && index+1 < len(sshArgs) {
-			forwardedArgs = append(forwardedArgs, sshArgs[index+1])
-			return forwardedArgs, index + 1
+		if optionIndex < len(argument)-1 {
+			return option, argument[optionIndex+1:], index
 		}
-		return forwardedArgs, index
+		if index+1 < len(sshArgs) {
+			return option, sshArgs[index+1], index + 1
+		}
+		return option, "", index
 	}
-	return forwardedArgs, index
+	return 0, "", index
 }
 
-func sshOptionTakesSeparateValue(option byte) bool {
+func sshOptionTakesValue(option byte) bool {
 	switch option {
 	case 'B', 'b', 'c', 'D', 'E', 'e', 'F', 'I', 'i', 'J', 'L', 'l', 'm', 'O', 'o', 'P', 'p', 'Q', 'R', 'S', 'W', 'w':
 		return true

@@ -503,3 +503,54 @@ func TestParseSSHCommandDoubleHyphen(t *testing.T) {
 		})
 	}
 }
+
+func TestParseSSHCommandOptionForms(t *testing.T) {
+	t.Setenv("USER", "testuser")
+	t.Setenv("USERNAME", "testuser")
+
+	for _, test := range []struct {
+		name     string
+		args     []string
+		wantUser string
+		wantHost string
+		wantPort string
+		wantErr  bool
+	}{
+		{name: "joined port", args: []string{"-p2222", "alice@server"}, wantUser: "alice", wantHost: "server", wantPort: "2222"},
+		{name: "joined port with remote command", args: []string{"-p2222", "alice@server", "uptime"}, wantUser: "alice", wantHost: "server", wantPort: "2222"},
+		{name: "joined port after destination", args: []string{"alice@server", "-p2222", "uptime"}, wantUser: "alice", wantHost: "server", wantPort: "2222"},
+		{name: "joined port in remote command", args: []string{"alice@server", "nc", "-p2222"}, wantUser: "alice", wantHost: "server", wantPort: "22"},
+		{name: "joined port after empty remote command", args: []string{"alice@server", "", "-p2222"}, wantUser: "alice", wantHost: "server", wantPort: "22"},
+		{name: "joined login name", args: []string{"-lroot", "server"}, wantUser: "root", wantHost: "server", wantPort: "22"},
+		{name: "joined login name wins over destination", args: []string{"-lroot", "alice@server"}, wantUser: "root", wantHost: "server", wantPort: "22"},
+		{name: "joined login name and port", args: []string{"-lroot", "-p2222", "server", "uptime"}, wantUser: "root", wantHost: "server", wantPort: "2222"},
+		{name: "first port wins", args: []string{"-p2222", "-p", "3333", "alice@server"}, wantUser: "alice", wantHost: "server", wantPort: "2222"},
+		{name: "bundled flag with separated port", args: []string{"-4p", "2222", "alice@server"}, wantUser: "alice", wantHost: "server", wantPort: "2222"},
+		{name: "bundled flag with joined port", args: []string{"-4p2222", "alice@server"}, wantUser: "alice", wantHost: "server", wantPort: "2222"},
+		{name: "joined identity file", args: []string{"-i/tmp/key", "alice@server"}, wantUser: "alice", wantHost: "server", wantPort: "22"},
+		{name: "separated value starting with a dash", args: []string{"-e", "-", "alice@server"}, wantUser: "alice", wantHost: "server", wantPort: "22"},
+		{name: "joined Port option only finds the host", args: []string{"-oPort=2222", "alice@server", "uptime"}, wantUser: "alice", wantHost: "server", wantPort: "22"},
+		{name: "separated Port option is ignored", args: []string{"-o", "Port=2222", "alice@server", "uptime"}, wantUser: "alice", wantHost: "server", wantPort: "22"},
+		{name: "joined User option only finds the host", args: []string{"-oUser=root", "server"}, wantUser: "testuser", wantHost: "server", wantPort: "22"},
+		{name: "separator before destination", args: []string{"-p2222", "--", "alice@server"}, wantErr: true},
+		{name: "separator before remote command", args: []string{"-p2222", "alice@server", "--", "nc", "-p3333"}, wantUser: "alice", wantHost: "server", wantPort: "2222"},
+		{name: "joined port without destination", args: []string{"-p2222"}, wantErr: true},
+		{name: "option without its value", args: []string{"-p"}, wantErr: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			user, host, port, err := parseSSHCommand(test.args)
+			if test.wantErr {
+				if err == nil {
+					t.Fatalf("parsed %s@%s:%s, want error", user, host, port)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if user != test.wantUser || host != test.wantHost || port != test.wantPort {
+				t.Fatalf("parsed %s@%s:%s, want %s@%s:%s", user, host, port, test.wantUser, test.wantHost, test.wantPort)
+			}
+		})
+	}
+}
