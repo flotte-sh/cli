@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -268,5 +270,50 @@ func TestSetupKeepsTheSessionOfTheSameServer(t *testing.T) {
 	saved, err := config.LoadOrCreate()
 	if err != nil || saved.FlotteUrl != server.URL {
 		t.Fatalf("saved configuration = %+v, %v", saved, err)
+	}
+}
+
+func TestSetupRefreshesOutdatedSSHConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	configPath := filepath.Join(home, ".ssh", "config")
+	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	removedPath := "/home/linuxbrew/.linuxbrew/Cellar/flotte-cli/1.0.0/bin/flotte"
+	otherConfig := "Host example\n\tHostName example.org\n"
+	outdated := "# BEGIN FLOTTE OPENSSH\nHost *\n\tKnownHostsCommand \"" + removedPath + "\" ssh-hostkeys %I %H %r %t %K %C\n# END FLOTTE OPENSSH\n\n" + otherConfig
+	if err := os.WriteFile(configPath, []byte(outdated), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, wantSummary := range []string{"SSH config updated", "SSH config already enabled"} {
+		summary, _, err := configureSetupSSH(&cobra.Command{}, setupOptions{nonInteractive: true}, false)
+		if err != nil || summary != wantSummary {
+			t.Fatalf("configureSetupSSH() = %q, %v, want %q", summary, err, wantSummary)
+		}
+		content, err := os.ReadFile(configPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(content), removedPath) || !strings.HasSuffix(string(content), otherConfig) {
+			t.Fatalf("SSH config was not refreshed in place: %q", content)
+		}
+	}
+}
+
+func TestSetupLeavesSSHConfigWithoutFlotteBlockUntouched(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	summary, _, err := configureSetupSSH(&cobra.Command{}, setupOptions{nonInteractive: true}, false)
+
+	if err != nil || summary != "SSH config not enabled" {
+		t.Fatalf("configureSetupSSH() = %q, %v", summary, err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".ssh", "config")); !os.IsNotExist(err) {
+		t.Fatalf("setup created an SSH config without consent: %v", err)
 	}
 }

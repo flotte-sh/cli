@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -36,14 +37,34 @@ type nativePaths struct {
 	agentEndpointPrefix string
 }
 
+func stableExecutablePath(invokedAs string) (string, error) {
+	if filepath.IsAbs(invokedAs) {
+		return invokedAs, nil
+	}
+	runningPath, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	pathEntry, err := exec.LookPath(invokedAs)
+	if err == nil && filepath.IsAbs(pathEntry) && sameExecutable(pathEntry, runningPath) {
+		return pathEntry, nil
+	}
+	return runningPath, nil
+}
+
+func sameExecutable(firstPath, secondPath string) bool {
+	first, err := os.Stat(firstPath)
+	if err != nil {
+		return false
+	}
+	second, err := os.Stat(secondPath)
+	return err == nil && os.SameFile(first, second)
+}
+
 func nativeSSHPaths() (nativePaths, error) {
-	executablePath := argv[0]
-	if !filepath.IsAbs(executablePath) {
-		var err error
-		executablePath, err = os.Executable()
-		if err != nil {
-			return nativePaths{}, err
-		}
+	executablePath, err := stableExecutablePath(argv[0])
+	if err != nil {
+		return nativePaths{}, err
 	}
 	endpointPrefix, err := agentEndpointPrefix()
 	if err != nil {

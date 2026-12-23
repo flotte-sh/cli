@@ -149,6 +149,13 @@ func configureSetupSSH(cmd *cobra.Command, options setupOptions, interactive boo
 		return "", "", clierrors.Wrap("setup", err, "failed to read SSH configuration")
 	}
 	if configured {
+		status, err := openssh.InstallConfig()
+		if err != nil {
+			return "", "", clierrors.Wrap("setup", err, "failed to update SSH configuration - you can retry by running 'flotte ssh-config install'")
+		}
+		if status == openssh.InstallStatusUpdated {
+			return "SSH config updated", "Just use SSH as usual: ssh user@host", nil
+		}
 		return "SSH config already enabled", "Just use SSH as usual: ssh user@host", nil
 	}
 	install := options.installSSHConfig
