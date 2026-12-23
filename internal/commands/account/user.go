@@ -18,6 +18,10 @@ func NewLoginCmd(r *Root) *cobra.Command {
 		RunE: func(c *cobra.Command, args []string) error {
 			const operation = "login"
 
+			if err := common.RejectAPIKey(operation, "FLOTTE_API_KEY is set, so SSH commands use it and need no login - unset it to sign in with a browser"); err != nil {
+				return err
+			}
+
 			token, err := common.RequireConfigAndAuth(r, c.Context(), operation, true)
 			if err != nil {
 				return err
@@ -61,6 +65,10 @@ func NewUserCmd(r *Root) *cobra.Command {
 		Args:    cobra.NoArgs,
 		RunE: func(c *cobra.Command, args []string) error {
 			const operation = "user"
+
+			if err := common.RejectAPIKey(operation, "FLOTTE_API_KEY is set, so SSH commands use a service account and not a signed-in user - unset it to see your own account"); err != nil {
+				return err
+			}
 
 			token, err := common.RequireConfigAndAuth(r, c.Context(), operation, true)
 			if err != nil {

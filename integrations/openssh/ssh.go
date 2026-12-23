@@ -6,8 +6,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"strings"
 
+	"github.com/flotte-sh/cli/internal/apikey"
 	"github.com/flotte-sh/cli/internal/config"
 	clierrors "github.com/flotte-sh/cli/internal/errors"
 	"github.com/flotte-sh/cli/internal/sshhelper"
@@ -54,12 +56,43 @@ func runNative(ctx context.Context, output, diagnostics io.Writer, sshArgs []str
 		return err
 	}
 	arguments := makeNativeSSHArguments(options, sshArgs)
+	key, err := apikey.Read()
+	if err != nil {
+		return err
+	}
+	if key != "" {
+		if err := ensureAPIKeyStaysLocal(ctx, arguments); err != nil {
+			return err
+		}
+	}
 
 	process := exec.CommandContext(ctx, "ssh", arguments...) // #nosec G204 -- Intentional OpenSSH argument passthrough from the local CLI user; no shell is involved.
 	process.Stdin = os.Stdin
 	process.Stdout = output
 	process.Stderr = diagnostics
 	return process.Run()
+}
+
+// The ssh process needs the API key in its environment for KnownHostsCommand, so
+// a matching SendEnv would hand the key to the remote host.
+func ensureAPIKeyStaysLocal(ctx context.Context, sshArguments []string) error {
+	process := exec.CommandContext(ctx, "ssh", append([]string{"-G"}, sshArguments...)...) // #nosec G204 -- Same arguments as the connection itself; -G only prints the resolved configuration.
+	var diagnostics strings.Builder
+	process.Stderr = &diagnostics
+	resolved, err := process.Output()
+	if err != nil {
+		return fmt.Errorf("read the resolved SSH configuration: %w: %s", err, strings.TrimSpace(diagnostics.String()))
+	}
+	for line := range strings.Lines(string(resolved)) {
+		option, pattern, _ := strings.Cut(strings.TrimSpace(line), " ")
+		if !strings.EqualFold(option, "sendenv") {
+			continue
+		}
+		if matched, _ := path.Match(pattern, apikey.EnvironmentVariable); matched {
+			return fmt.Errorf("your SSH configuration would send FLOTTE_API_KEY to the remote host - remove 'SendEnv %s' and retry", pattern)
+		}
+	}
+	return nil
 }
 
 func makeNativeSSHArguments(options nativeSSHConfig, sshArgs []string) []string {

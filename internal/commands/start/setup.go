@@ -14,6 +14,7 @@ import (
 	"github.com/flotte-sh/cli/integrations/openssh"
 	"github.com/flotte-sh/cli/internal/auth"
 	"github.com/flotte-sh/cli/internal/client"
+	common "github.com/flotte-sh/cli/internal/commands/common"
 	"github.com/flotte-sh/cli/internal/config"
 	clierrors "github.com/flotte-sh/cli/internal/errors"
 	"github.com/spf13/cobra"
@@ -56,6 +57,10 @@ func NewSetupCmd(r *Root) *cobra.Command {
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			const operation = "setup"
+
+			if err := common.RejectAPIKey(operation, "FLOTTE_API_KEY is set, and setup signs in with a browser - run 'flotte config --flotte-url <server-url>' to use the API key, or unset it to continue"); err != nil {
+				return err
+			}
 
 			cfg, err := config.LoadConfig()
 			if err != nil {

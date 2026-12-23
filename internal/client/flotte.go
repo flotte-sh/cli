@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/flotte-sh/cli/internal/apikey"
 	"github.com/flotte-sh/cli/internal/config"
 	clierrors "github.com/flotte-sh/cli/internal/errors"
 )
@@ -72,7 +73,12 @@ func RequestCertificate(ctx context.Context, cfg *config.ClientConfig, token str
 
 	req.Header.Add("Accept", "application/json")
 	req.Header.Add("Content-Type", "application/json")
-	req.Header.Add("X-flotte-token", token)
+	usesAPIKey := apikey.Matches(token)
+	if usesAPIKey {
+		req.Header.Set("Authorization", "Bearer "+token)
+	} else {
+		req.Header.Add("X-flotte-token", token)
+	}
 
 	resp, err := cli.Do(req) //#nosec G704 -- FlotteUrl is user-configured CLI setting, not attacker-controlled input
 	if err != nil {
@@ -80,6 +86,9 @@ func RequestCertificate(ctx context.Context, cfg *config.ClientConfig, token str
 	}
 	defer resp.Body.Close()
 
+	if usesAPIKey && resp.StatusCode == http.StatusUnauthorized {
+		return nil, &clierrors.APIError{StatusCode: resp.StatusCode, Message: "API key is invalid or expired"}
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, clierrors.ParseApiError(resp)
 	}
