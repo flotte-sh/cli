@@ -43,6 +43,7 @@ func TestRootHelpShowsCommandsByPurpose(t *testing.T) {
 		"SSH CERTIFICATES",
 		"cert",
 		"ssh",
+		"agent",
 		"filezilla",
 		"ACCOUNT",
 		"config",

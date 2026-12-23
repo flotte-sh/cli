@@ -59,11 +59,20 @@ flotte ssh-config install
 ssh user@host
 ```
 
+To give any other tool a certificate for one server, run it through the Flotte agent:
+
+```sh
+flotte agent user@host rsync -a ./site/ user@host:/srv/site/
+```
+
+See [Agent for Other Tools](#agent-for-other-tools).
+
 ## Integrations
 
 | Client | Platforms | Command |
 | --- | --- | --- |
 | OpenSSH (`ssh`, `scp`, `sftp`) | Linux, macOS, Windows | `flotte ssh-config install`, or `flotte ssh user@host` for a single connection |
+| Anything that uses an SSH agent (`SSH_AUTH_SOCK`) | Linux, macOS, Windows (tools that accept a named pipe) | `flotte agent user@host <command>` |
 | FileZilla (3.71.0 or newer) | Linux, macOS, Windows | `flotte filezilla user@host` |
 | PuTTY | Windows | `flotte putty user@host` |
 | WinSCP | Windows | `flotte winscp user@host` |
@@ -80,6 +89,22 @@ authentication flow, credential lifetime, and troubleshooting.
 - For jump hosts that need Flotte certificates, install the integration; `flotte ssh` options are not inherited by jump-host processes.
 - Certificates expire; established SSH sessions continue after expiry.
 - Use `flotte ssh --legacy user@host` for the older file-based certificate flow.
+
+## Agent for Other Tools
+
+`flotte agent` runs an SSH agent that offers certificates for one user on one server. It requests a new certificate whenever a program needs one, so it also works for long jobs and reconnects.
+
+```sh
+flotte agent user@host <command>   # run one command
+flotte agent user@host bash        # open a shell that has the agent
+flotte agent user@host             # print how to use the agent and run until Ctrl+C
+```
+
+- The command finds the agent through `SSH_AUTH_SOCK`. The agent stops together with the command, and the exit code of the command is returned.
+- Without a command, copy the printed `export SSH_AUTH_SOCK=...` line to another terminal. On Windows you get a line for PowerShell and one for `cmd.exe`.
+- The agent replaces your own SSH agent for that command, so your other keys are not offered.
+- Everything you start with it can log in to that server as that user while the agent runs.
+- Your tool still checks the host key itself. Install the SSH integration to let OpenSSH check it with Flotte.
 
 ## Signing In
 
