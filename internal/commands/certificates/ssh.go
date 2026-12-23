@@ -10,7 +10,7 @@ func NewSSHCmd(root *Root) *cobra.Command {
 	return &cobra.Command{
 		Use:   "ssh [--legacy] [ssh-options...] [user@]hostname [command...]",
 		Short: "Connect using OpenSSH and an on-demand Flotte certificate",
-		Long:  "Run OpenSSH with Flotte's host-key verification and certificate agent for this connection. All OpenSSH options are passed through unchanged.\n\nUse --legacy to request a certificate before launching OpenSSH with explicit identity, certificate, and known-hosts files.",
+		Long:  "Run OpenSSH with Flotte's host-key verification and certificate agent for this connection. All OpenSSH options are passed through unchanged.\n\nUse --legacy to request a certificate before launching OpenSSH with explicit identity, certificate, and known-hosts files.\n\nIn CI, set FLOTTE_API_KEY to the API key of a service account and save the server once with 'flotte config --flotte-url <server-url>'. Host keys are still checked against the keys approved in Flotte.",
 		Example: `  flotte ssh user@host
   flotte ssh -p 2222 user@host
   flotte ssh -L 8080:localhost:80 user@host

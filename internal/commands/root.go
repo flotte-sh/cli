@@ -25,7 +25,7 @@ func NewRoot(version string) *Root {
 	r.Command = &cobra.Command{
 		Use:           "flotte",
 		Short:         "Flotte CLI for SSH certificate and access management",
-		Long:          "Flotte manages SSH access with short-lived certificates.\nRun 'flotte <command> --help' for examples.",
+		Long:          "Flotte manages SSH access with short-lived certificates.\nRun 'flotte <command> --help' for examples.\n\nFor CI and other machines, set FLOTTE_API_KEY to the API key of a service account.\nSSH commands then use it and never open a browser.",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}

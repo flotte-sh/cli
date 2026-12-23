@@ -29,6 +29,8 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
+const integrationAPIKey = "flotte_0123456789abcdef0123456789abcdef_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE"
+
 func TestNativeOpenSSHIntegration(t *testing.T) {
 	if os.Getenv("FLOTTE_TEST_OPENSSH") != "1" {
 		t.Skip("set FLOTTE_TEST_OPENSSH=1 for real OpenSSH integration")
@@ -93,6 +95,7 @@ func TestNativeOpenSSHIntegration(t *testing.T) {
 	}}
 	serverConfig.AddHostKey(signer)
 	remoteAddresses := make(chan string, 1)
+	var remoteEnvironment sync.Map
 	go func() {
 		for {
 			connection, err := listener.Accept()
@@ -121,6 +124,9 @@ func TestNativeOpenSSHIntegration(t *testing.T) {
 						return
 					}
 					for request := range channelRequests {
+						if request.Type == "env" {
+							remoteEnvironment.Store(string(request.Payload), true)
+						}
 						if request.Type == "exec" {
 							_ = request.Reply(true, nil)
 							_, _ = io.WriteString(channel, server.User()+"\n")
@@ -135,7 +141,14 @@ func TestNativeOpenSSHIntegration(t *testing.T) {
 		}
 	}()
 	var rejectHost atomic.Bool
+	var sessionRequests, apiKeyRequests atomic.Int32
 	api := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Header.Get("X-flotte-token") != "" {
+			sessionRequests.Add(1)
+		}
+		if request.Header.Get("Authorization") == "Bearer "+integrationAPIKey {
+			apiKeyRequests.Add(1)
+		}
 		if request.URL.Path == "/auth/me" {
 			_ = json.NewEncoder(writer).Encode(client.UserInfoResponse{Authenticated: true})
 			return
@@ -251,6 +264,40 @@ func TestNativeOpenSSHIntegration(t *testing.T) {
 		command.Stdout, command.Stderr = &stdout, &stderr
 		if err := command.Run(); err != nil || stdout.String() != "alice\n" {
 			t.Fatalf("jump: %v, stdout=%q\n%s", err, stdout.String(), stderr.String())
+		}
+	})
+	t.Run("APIKey", func(t *testing.T) {
+		t.Setenv("FLOTTE_API_KEY", integrationAPIKey)
+		for user, arguments := range map[string][]string{
+			"machine-plain":  {"ssh", "-vvv", "-F", configPath},
+			"machine-flotte": {binary, "ssh", "-vvv", "-F", configPath},
+		} {
+			sessionsBefore, keysBefore := sessionRequests.Load(), apiKeyRequests.Load()
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			command := exec.CommandContext(ctx, arguments[0], append(arguments[1:], user+"@native-alias", "whoami")...)
+			var stdout, stderr bytes.Buffer
+			command.Stdout, command.Stderr = &stdout, &stderr
+			err := command.Run()
+			cancel()
+			if err != nil || stdout.String() != user+"\n" {
+				t.Fatalf("%s: %v, stdout=%q\n%s", user, err, stdout.String(), stderr.String())
+			}
+			if strings.Contains(stderr.String(), integrationAPIKey) {
+				t.Errorf("%s: the ssh trace contains the API key", user)
+			}
+			if apiKeyRequests.Load() == keysBefore || sessionRequests.Load() != sessionsBefore {
+				t.Errorf("%s: API key requests %d -> %d, session requests %d -> %d", user, keysBefore, apiKeyRequests.Load(), sessionsBefore, sessionRequests.Load())
+			}
+		}
+		remoteEnvironment.Range(func(payload, _ any) bool {
+			if strings.Contains(payload.(string), "FLOTTE_API_KEY") {
+				t.Error("the remote host received the API key")
+			}
+			return true
+		})
+		refused := exec.CommandContext(t.Context(), binary, "ssh", "-F", configPath, "-o", "SendEnv=FLOTTE_*", "machine-flotte@native-alias", "whoami")
+		if output, err := refused.CombinedOutput(); err == nil || !strings.Contains(string(output), "SendEnv FLOTTE_*") {
+			t.Errorf("matching SendEnv was not refused: %v, %s", err, output)
 		}
 	})
 	for _, direction := range []string{"local", "remote"} {

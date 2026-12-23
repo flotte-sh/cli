@@ -99,6 +99,45 @@ The CLI keeps one session and sends it only to the server that issued it:
 - Requests that carry the session never follow a redirect. If the server address redirects, run `flotte setup` with the address it redirects to.
 - `flotte logout` ends the session on the server that issued it and removes it from this computer. If the server cannot be reached, the session is still removed locally and the CLI warns that it can stay valid on the server until it expires.
 
+## CI and Other Machines
+
+A service account signs in with an API key instead of a browser. Ask a Flotte
+administrator for a key and set it as `FLOTTE_API_KEY`:
+
+```sh
+export FLOTTE_API_KEY="$(cat /run/secrets/flotte-api-key)"
+flotte config --flotte-url https://flotte.example.com
+flotte ssh -o BatchMode=yes deploy@server.example.com ./deploy.sh
+```
+
+GitHub Actions, with the key stored as a secret:
+
+```yaml
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install Flotte
+        run: |
+          sudo install -d -m 0755 /etc/apt/keyrings
+          curl -fsSL https://apt.flotte.sh/signing-key.gpg | sudo tee /etc/apt/keyrings/flotte.gpg >/dev/null
+          echo "deb [signed-by=/etc/apt/keyrings/flotte.gpg] https://apt.flotte.sh stable main" | sudo tee /etc/apt/sources.list.d/flotte.list
+          sudo apt-get update
+          sudo apt-get install -y flotte
+      - name: Deploy
+        env:
+          FLOTTE_API_KEY: ${{ secrets.FLOTTE_API_KEY }}
+        run: |
+          flotte config --flotte-url https://flotte.example.com
+          flotte ssh -o BatchMode=yes deploy@server.example.com ./deploy.sh
+```
+
+For plain `ssh`, `scp` or Ansible, also run `flotte ssh-config install` once.
+
+- **Host keys:** Flotte gives `ssh` the approved host keys of the server, so you need no `ssh-keyscan` and no `known_hosts` file. An unapproved key fails the connection. Do not set `StrictHostKeyChecking=no`; `BatchMode=yes` makes `ssh` fail instead of asking.
+- **Sign-in:** With a key set, the CLI never opens a browser and ignores a stored session. `flotte login`, `flotte setup` and `flotte user` stop with a hint.
+- **Where the key goes:** Only to the configured Flotte server. `ssh` and the programs it starts, such as a `ProxyCommand`, can read it from their environment. `flotte ssh` refuses to connect if a `SendEnv` in your SSH configuration would pass it to the remote host. Plain `ssh` has no such check, so avoid `SendEnv *` and `SendEnv FLOTTE_*`.
+
 ## Common Commands
 
 | Command | Purpose |
