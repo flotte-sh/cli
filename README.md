@@ -132,7 +132,9 @@ jobs:
           flotte ssh -o BatchMode=yes deploy@server.example.com ./deploy.sh
 ```
 
-For plain `ssh`, `scp` or Ansible, also run `flotte ssh-config install` once.
+For plain `ssh`, `scp` or Ansible, also run `flotte ssh-config install` once. On a new
+machine, make one connection before you start several at the same time, for example
+with Ansible: the first one creates the SSH key that all others use.
 
 - **Host keys:** Flotte gives `ssh` the approved host keys of the server, so you need no `ssh-keyscan` and no `known_hosts` file. An unapproved key fails the connection. Do not set `StrictHostKeyChecking=no`; `BatchMode=yes` makes `ssh` fail instead of asking.
 - **Sign-in:** With a key set, the CLI never opens a browser and ignores a stored session. `flotte login`, `flotte setup` and `flotte user` stop with a hint.
