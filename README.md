@@ -104,6 +104,7 @@ The CLI keeps one session and sends it only to the server that issued it:
 | Command | Purpose |
 | --- | --- |
 | `flotte login` / `flotte logout` | Sign in or out |
+| `flotte user` | Show the signed-in user and their personal Linux username |
 | `flotte config --show` | Show configuration |
 | `flotte completion install [bash\|zsh\|fish]` | Install shell completion |
 | `flotte completion uninstall [bash\|zsh\|fish]` | Remove shell completion |

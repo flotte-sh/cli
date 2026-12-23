@@ -1,7 +1,10 @@
 package account
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
+	"regexp"
 
 	"github.com/flotte-sh/cli/internal/auth"
 	"github.com/flotte-sh/cli/internal/client"
@@ -9,6 +12,8 @@ import (
 	clierrors "github.com/flotte-sh/cli/internal/errors"
 	"github.com/spf13/cobra"
 )
+
+var linuxUsernamePattern = regexp.MustCompile(`^[a-z]([a-z0-9_.-]{0,30}[a-z0-9_-])?$`)
 
 func NewLoginCmd(r *Root) *cobra.Command {
 	return &cobra.Command{
@@ -91,7 +96,22 @@ func NewUserCmd(r *Root) *cobra.Command {
 				identifier = "unknown"
 			}
 			fmt.Fprintf(c.OutOrStdout(), "%s (server: %s)\n", identifier, cfg.FlotteUrl)
+			printLinuxUsername(c.OutOrStdout(), ui.LinuxUsername)
 			return nil
 		},
+	}
+}
+
+func printLinuxUsername(out io.Writer, answer json.RawMessage) {
+	var username *string
+	if err := json.Unmarshal(answer, &username); err != nil {
+		return
+	}
+	if username == nil {
+		fmt.Fprintln(out, "Linux username: not set - ask your admin")
+		return
+	}
+	if linuxUsernamePattern.MatchString(*username) {
+		fmt.Fprintf(out, "Linux username: %s\n", *username)
 	}
 }

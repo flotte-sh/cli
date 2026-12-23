@@ -29,6 +29,8 @@ type UserInfoResponse struct {
 	Email         string   `json:"email,omitempty"`
 	Name          string   `json:"name,omitempty"`
 	Roles         []string `json:"roles,omitempty"`
+	// LinuxUsername stays raw to tell null (not set) from a missing field (older server).
+	LinuxUsername json.RawMessage `json:"linuxUsername,omitempty"`
 }
 
 func newClient(timeout time.Duration) *http.Client {
