@@ -1,10 +1,13 @@
 package config
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -69,45 +72,96 @@ func EnsureSSHKeys() error {
 	privateKeyPath := filepath.Join(keyDir, privateKeyFileName)
 	publicKeyPath := filepath.Join(keyDir, publicKeyFileName)
 
-	// Check if keys already exist
-	if _, err := os.Stat(privateKeyPath); err == nil {
-		if _, err := os.Stat(publicKeyPath); err == nil {
-			// Both keys exist
-			return nil
+	privateKey, err := os.ReadFile(privateKeyPath) // #nosec G304 -- Path is the fixed CLI key location.
+	if errors.Is(err, fs.ErrNotExist) {
+		if err := createPrivateKey(privateKeyPath); err != nil {
+			return err
 		}
+		privateKey, err = os.ReadFile(privateKeyPath) // #nosec G304 -- Path is the fixed CLI key location.
+	}
+	if err != nil {
+		return fmt.Errorf("failed to read private key: %w", err)
 	}
 
-	// Generate new ed25519 key pair
-	pubKey, privKey, err := ed25519.GenerateKey(rand.Reader)
+	return ensureMatchingPublicKey(publicKeyPath, privateKey)
+}
+
+func createPrivateKey(path string) error {
+	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return fmt.Errorf("failed to generate ed25519 key pair: %w", err)
 	}
-
-	// Convert to SSH format
-	sshPubKey, err := ssh.NewPublicKey(pubKey)
-	if err != nil {
-		return fmt.Errorf("failed to create SSH public key: %w", err)
-	}
-
-	// Write public key
-	pubKeyBytes := ssh.MarshalAuthorizedKey(sshPubKey)
-	if err := os.WriteFile(publicKeyPath, pubKeyBytes, 0o600); err != nil {
-		return fmt.Errorf("failed to write public key: %w", err)
-	}
-
-	// Encode private key in OpenSSH format
-	privKeyBytes, err := ssh.MarshalPrivateKey(privKey, "")
+	block, err := ssh.MarshalPrivateKey(privateKey, "")
 	if err != nil {
 		return fmt.Errorf("failed to marshal private key: %w", err)
 	}
-
-	// Write private key
-	privKeyPEM := pem.EncodeToMemory(privKeyBytes)
-	if err := os.WriteFile(privateKeyPath, privKeyPEM, 0o600); err != nil {
+	if err := publishNewFile(path, pem.EncodeToMemory(block)); err != nil {
 		return fmt.Errorf("failed to write private key: %w", err)
 	}
-
 	return nil
+}
+
+func ensureMatchingPublicKey(path string, privateKey []byte) error {
+	existing, readErr := os.ReadFile(path) // #nosec G304 -- Path is the fixed CLI key location.
+	if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
+		return fmt.Errorf("failed to read public key: %w", readErr)
+	}
+	signer, err := ssh.ParsePrivateKey(privateKey)
+	if err != nil {
+		if readErr == nil {
+			return nil
+		}
+		return fmt.Errorf("failed to derive public key from existing private key: %w", err)
+	}
+
+	publish := publishNewFile
+	if readErr == nil {
+		parsed, _, _, _, err := ssh.ParseAuthorizedKey(existing)
+		if err == nil && bytes.Equal(parsed.Marshal(), signer.PublicKey().Marshal()) {
+			return nil
+		}
+		publish = replaceFile
+	}
+	if err := publish(path, ssh.MarshalAuthorizedKey(signer.PublicKey())); err != nil {
+		return fmt.Errorf("failed to write public key: %w", err)
+	}
+	return nil
+}
+
+// publishNewFile makes the complete content visible at path in one step. A file
+// that already exists there, for example from a parallel process, is kept.
+func publishNewFile(path string, content []byte) error {
+	temporaryPath, err := writeTemporaryFile(path, content)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temporaryPath)
+	if err := os.Link(temporaryPath, path); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	return nil
+}
+
+func replaceFile(path string, content []byte) error {
+	temporaryPath, err := writeTemporaryFile(path, content)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temporaryPath)
+	return os.Rename(temporaryPath, path)
+}
+
+func writeTemporaryFile(path string, content []byte) (temporaryPath string, err error) {
+	file, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
+	if err != nil {
+		return "", err
+	}
+	_, writeErr := file.Write(content)
+	if err := errors.Join(writeErr, file.Sync(), file.Close()); err != nil {
+		_ = os.Remove(file.Name())
+		return "", err
+	}
+	return file.Name(), nil
 }
 
 // GetActiveSSHPrivateKeyPath returns the path to the private key
