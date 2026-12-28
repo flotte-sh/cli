@@ -46,7 +46,14 @@ jobs:
                   go install honnef.co/go/tools/cmd/staticcheck@54455593555daf6bfcf3c480faaada7de3145357 # v0.8.2
                   just lint
 
+            - name: Install programs for the end-to-end tests
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install --yes --no-install-recommends git openssh-client openssh-server rsync
+
             - name: Run tests
+              env:
+                  FLOTTE_E2E_REQUIRED: "1"
               run: just test
 
             - name: Run govulncheck

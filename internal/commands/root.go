@@ -53,6 +53,7 @@ func registerCommands(r *Root, version string) {
 		"certificates",
 		certificates.NewCertCmd(r),
 		certificates.NewSSHCmd(r),
+		certificates.NewAgentCmd(r),
 		certificates.NewFileZillaCmd(r),
 	)
 	addCommands(r,
@@ -81,6 +82,9 @@ func Execute(version string) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	if err := NewRoot(version).ExecuteContext(ctx); err != nil {
+		if code, ok := clierrors.ExitCode(err); ok {
+			os.Exit(code)
+		}
 		userMsg := clierrors.GetUserMessage(err)
 		fmt.Fprintln(os.Stderr, "Error:", userMsg)
 
