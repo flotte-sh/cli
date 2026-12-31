@@ -1,7 +1,8 @@
 package openssh
 
 import (
-	"crypto/ed25519"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"fmt"
 	"os"
 
@@ -9,7 +10,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-func LoadCLIPrivateKey() (ed25519.PrivateKey, error) {
+func LoadCLIPrivateKey() (*ecdsa.PrivateKey, error) {
 	path, err := config.GetActiveSSHPrivateKeyPath()
 	if err != nil {
 		return nil, err
@@ -22,9 +23,9 @@ func LoadCLIPrivateKey() (ed25519.PrivateKey, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse Flotte CLI private key: %w", err)
 	}
-	private, ok := parsed.(*ed25519.PrivateKey)
-	if !ok {
-		return nil, fmt.Errorf("flotte CLI private key must be Ed25519")
+	private, ok := parsed.(*ecdsa.PrivateKey)
+	if !ok || private.Curve != elliptic.P384() {
+		return nil, fmt.Errorf("flotte CLI private key must be ECDSA P-384")
 	}
-	return *private, nil
+	return private, nil
 }
