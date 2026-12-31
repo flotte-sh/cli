@@ -1,7 +1,8 @@
 package config
 
 import (
-	"crypto/ed25519"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/pem"
 	"fmt"
@@ -13,8 +14,8 @@ import (
 
 const (
 	sshKeyDir          = "ssh"
-	privateKeyFileName = "id_ed25519"
-	publicKeyFileName  = "id_ed25519.pub"
+	privateKeyFileName = "id_ecdsa"
+	publicKeyFileName  = "id_ecdsa.pub"
 )
 
 // GetSSHKeyDir returns the directory where SSH keys are stored
@@ -77,14 +78,14 @@ func EnsureSSHKeys() error {
 		}
 	}
 
-	// Generate new ed25519 key pair
-	pubKey, privKey, err := ed25519.GenerateKey(rand.Reader)
+	// Generate new ECDSA P-384 key pair
+	privKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
-		return fmt.Errorf("failed to generate ed25519 key pair: %w", err)
+		return fmt.Errorf("failed to generate ECDSA P-384 key pair: %w", err)
 	}
 
 	// Convert to SSH format
-	sshPubKey, err := ssh.NewPublicKey(pubKey)
+	sshPubKey, err := ssh.NewPublicKey(privKey.Public())
 	if err != nil {
 		return fmt.Errorf("failed to create SSH public key: %w", err)
 	}
